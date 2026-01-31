@@ -47,6 +47,29 @@ export async function assertSandboxPath(params: { filePath: string; cwd: string;
   return resolved;
 }
 
+export async function assertSandboxPathInRoots(params: {
+  filePath: string;
+  cwd: string;
+  roots: string[];
+}) {
+  const roots = normalizeAllowRoots(params.roots, params.cwd);
+  if (roots.length === 0) {
+    throw new Error("No allowPaths roots configured");
+  }
+  for (const root of roots) {
+    try {
+      const resolved = resolveSandboxPath({ filePath: params.filePath, cwd: params.cwd, root });
+      await assertNoSymlink(resolved.relative, path.resolve(root));
+      return { ...resolved, root: path.resolve(root) };
+    } catch (err) {
+      if (isSandboxEscapeError(err)) continue;
+      throw err;
+    }
+  }
+  const rootList = roots.map((root) => shortPath(path.resolve(root))).join(", ");
+  throw new Error(`Path is outside allowed roots (${rootList}): ${params.filePath}`);
+}
+
 async function assertNoSymlink(relative: string, root: string) {
   if (!relative) return;
   const parts = relative.split(path.sep).filter(Boolean);
@@ -66,6 +89,21 @@ async function assertNoSymlink(relative: string, root: string) {
       throw err;
     }
   }
+}
+
+function normalizeAllowRoots(roots: string[], cwd: string) {
+  const normalized = roots
+    .map((root) => (typeof root === "string" ? root.trim() : ""))
+    .filter(Boolean)
+    .map((root) => resolveToCwd(root, cwd));
+  return Array.from(new Set(normalized));
+}
+
+function isSandboxEscapeError(err: unknown): boolean {
+  if (!err || typeof err !== "object" || !("message" in err)) return false;
+  const rawMessage = (err as { message?: unknown }).message;
+  const message = typeof rawMessage === "string" ? rawMessage : "";
+  return message.startsWith("Path escapes sandbox root");
 }
 
 function shortPath(value: string) {

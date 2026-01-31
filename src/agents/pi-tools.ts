@@ -6,6 +6,7 @@ import {
   readTool,
 } from "@mariozechner/pi-coding-agent";
 import type { OpenClawConfig } from "../config/config.js";
+import type { FileToolSecurity } from "../config/types.tools.js";
 import { isSubagentSessionKey } from "../routing/session-key.js";
 import { resolveGatewayMessageChannel } from "../utils/message-channel.js";
 import { createApplyPatchTool } from "./apply-patch.js";
@@ -19,6 +20,7 @@ import { listChannelAgentTools } from "./channel-tools.js";
 import { createOpenClawTools } from "./openclaw-tools.js";
 import type { ModelAuthMode } from "./model-auth.js";
 import { wrapToolWithAbortSignal } from "./pi-tools.abort.js";
+import { resolveAgentConfig } from "./agent-scope.js";
 import {
   filterToolsByPolicy,
   isToolAllowedByPolicies,
@@ -36,6 +38,7 @@ import {
   normalizeToolParams,
   patchToolSchemaForClaudeCompatibility,
   wrapToolParamNormalization,
+  wrapAllowPathsGuard,
 } from "./pi-tools.read.js";
 import { cleanToolSchemaForGemini, normalizeToolParameters } from "./pi-tools.schema.js";
 import type { AnyAgentTool } from "./pi-tools.types.js";
@@ -94,6 +97,21 @@ function resolveExecConfig(cfg: OpenClawConfig | undefined) {
     notifyOnExit: globalExec?.notifyOnExit,
     applyPatch: globalExec?.applyPatch,
   };
+}
+
+function pickAllowPaths(agentPaths?: string[], globalPaths?: string[]) {
+  if (Array.isArray(agentPaths)) return agentPaths;
+  if (Array.isArray(globalPaths)) return globalPaths;
+  return undefined;
+}
+
+function pickSecurity(
+  agentSecurity?: FileToolSecurity,
+  globalSecurity?: FileToolSecurity,
+): FileToolSecurity | undefined {
+  if (agentSecurity) return agentSecurity;
+  if (globalSecurity) return globalSecurity;
+  return undefined;
 }
 
 export const __testing = {
@@ -183,6 +201,28 @@ export function createOpenClawCodingTools(options?: {
     senderUsername: options?.senderUsername,
     senderE164: options?.senderE164,
   });
+  const agentConfig =
+    options?.config && agentId ? resolveAgentConfig(options.config, agentId) : undefined;
+  const globalToolsConfig = options?.config?.tools;
+  const agentToolsConfig = agentConfig?.tools;
+  const readAllowPaths = pickAllowPaths(
+    agentToolsConfig?.read?.allowPaths,
+    globalToolsConfig?.read?.allowPaths,
+  );
+  const readSecurity =
+    pickSecurity(agentToolsConfig?.read?.security, globalToolsConfig?.read?.security) ?? "full";
+  const writeAllowPaths = pickAllowPaths(
+    agentToolsConfig?.write?.allowPaths,
+    globalToolsConfig?.write?.allowPaths,
+  );
+  const writeSecurity =
+    pickSecurity(agentToolsConfig?.write?.security, globalToolsConfig?.write?.security) ?? "full";
+  const editAllowPaths = pickAllowPaths(
+    agentToolsConfig?.edit?.allowPaths,
+    globalToolsConfig?.edit?.allowPaths,
+  );
+  const editSecurity =
+    pickSecurity(agentToolsConfig?.edit?.security, globalToolsConfig?.edit?.security) ?? "full";
   const profilePolicy = resolveToolProfilePolicy(profile);
   const providerProfilePolicy = resolveToolProfilePolicy(providerProfile);
 
@@ -228,24 +268,41 @@ export function createOpenClawCodingTools(options?: {
 
   const base = (codingTools as unknown as AnyAgentTool[]).flatMap((tool) => {
     if (tool.name === readTool.name) {
+      if (readSecurity === "deny") return [];
       if (sandboxRoot) {
-        return [createSandboxedReadTool(sandboxRoot)];
+        return [createSandboxedReadTool(sandboxRoot, readAllowPaths, readSecurity)];
       }
       const freshReadTool = createReadTool(workspaceRoot);
-      return [createOpenClawReadTool(freshReadTool)];
+      return [
+        wrapAllowPathsGuard(createOpenClawReadTool(freshReadTool), {
+          allowPaths: readAllowPaths,
+          cwd: workspaceRoot,
+          security: readSecurity,
+        }),
+      ];
     }
     if (tool.name === "bash" || tool.name === execToolName) return [];
     if (tool.name === "write") {
+      if (writeSecurity === "deny") return [];
       if (sandboxRoot) return [];
       // Wrap with param normalization for Claude Code compatibility
       return [
-        wrapToolParamNormalization(createWriteTool(workspaceRoot), CLAUDE_PARAM_GROUPS.write),
+        wrapAllowPathsGuard(
+          wrapToolParamNormalization(createWriteTool(workspaceRoot), CLAUDE_PARAM_GROUPS.write),
+          { allowPaths: writeAllowPaths, cwd: workspaceRoot, security: writeSecurity },
+        ),
       ];
     }
     if (tool.name === "edit") {
+      if (editSecurity === "deny") return [];
       if (sandboxRoot) return [];
       // Wrap with param normalization for Claude Code compatibility
-      return [wrapToolParamNormalization(createEditTool(workspaceRoot), CLAUDE_PARAM_GROUPS.edit)];
+      return [
+        wrapAllowPathsGuard(
+          wrapToolParamNormalization(createEditTool(workspaceRoot), CLAUDE_PARAM_GROUPS.edit),
+          { allowPaths: editAllowPaths, cwd: workspaceRoot, security: editSecurity },
+        ),
+      ];
     }
     return [tool as AnyAgentTool];
   });
@@ -293,7 +350,14 @@ export function createOpenClawCodingTools(options?: {
     ...base,
     ...(sandboxRoot
       ? allowWorkspaceWrites
-        ? [createSandboxedEditTool(sandboxRoot), createSandboxedWriteTool(sandboxRoot)]
+        ? [
+            ...(editSecurity === "deny"
+              ? []
+              : [createSandboxedEditTool(sandboxRoot, editAllowPaths, editSecurity)]),
+            ...(writeSecurity === "deny"
+              ? []
+              : [createSandboxedWriteTool(sandboxRoot, writeAllowPaths, writeSecurity)]),
+          ]
         : []
       : []),
     ...(applyPatchTool ? [applyPatchTool as unknown as AnyAgentTool] : []),
