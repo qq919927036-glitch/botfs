@@ -251,6 +251,27 @@ export const AgentToolsSchema = z
     alsoAllow: z.array(z.string()).optional(),
     deny: z.array(z.string()).optional(),
     byProvider: z.record(z.string(), ToolPolicyWithProfileSchema).optional(),
+    read: z
+      .object({
+        security: z.enum(["deny", "allowlist", "full"]).optional(),
+        allowPaths: z.array(z.string()).optional(),
+      })
+      .strict()
+      .optional(),
+    write: z
+      .object({
+        security: z.enum(["deny", "allowlist", "full"]).optional(),
+        allowPaths: z.array(z.string()).optional(),
+      })
+      .strict()
+      .optional(),
+    edit: z
+      .object({
+        security: z.enum(["deny", "allowlist", "full"]).optional(),
+        allowPaths: z.array(z.string()).optional(),
+      })
+      .strict()
+      .optional(),
     elevated: z
       .object({
         enabled: z.boolean().optional(),
@@ -456,6 +477,27 @@ export const ToolsSchema = z
     alsoAllow: z.array(z.string()).optional(),
     deny: z.array(z.string()).optional(),
     byProvider: z.record(z.string(), ToolPolicyWithProfileSchema).optional(),
+    read: z
+      .object({
+        security: z.enum(["deny", "allowlist", "full"]).optional(),
+        allowPaths: z.array(z.string()).optional(),
+      })
+      .strict()
+      .optional(),
+    write: z
+      .object({
+        security: z.enum(["deny", "allowlist", "full"]).optional(),
+        allowPaths: z.array(z.string()).optional(),
+      })
+      .strict()
+      .optional(),
+    edit: z
+      .object({
+        security: z.enum(["deny", "allowlist", "full"]).optional(),
+        allowPaths: z.array(z.string()).optional(),
+      })
+      .strict()
+      .optional(),
     web: ToolsWebSchema,
     media: ToolsMediaSchema,
     links: ToolsLinksSchema,
